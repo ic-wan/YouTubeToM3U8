@@ -253,6 +253,29 @@ class YouTubeGrabberTests(unittest.TestCase):
         self.assertIn("https://cdn.example.test/b.m3u8", output)
         self.assertIn('"ok": 2', stderr.getvalue())
         self.assertIn('"youtube_ok": 2', stderr.getvalue())
+        self.assertIn('"truncated": 0', stderr.getvalue())
+
+    @patch("YouTubeLinkGrabber.expand_source")
+    def test_playlist_at_expansion_cap_reports_truncation(self, expand):
+        expand.return_value = [
+            (f"Video {index}", f"https://youtube.com/watch?v={index:011d}")
+            for index in range(grabber.PLAYLIST_LIMIT)
+        ]
+        result = grabber.resolve_source((
+            "Playlist", "playlist.channel", "Music",
+            "https://www.youtube.com/playlist?list=PL1234567890",
+        ))
+        self.assertEqual(result["expanded"], grabber.PLAYLIST_LIMIT)
+        self.assertEqual(result["truncated"], 1)
+
+    @patch("YouTubeLinkGrabber.expand_source")
+    def test_large_independent_video_source_is_not_playlist_truncation(self, expand):
+        expand.return_value = [("", "https://youtube.com/watch?v=abcdefghijk")]
+        result = grabber.resolve_source((
+            "Video", "video.channel", "Music",
+            "https://youtube.com/watch?v=abcdefghijk",
+        ))
+        self.assertEqual(result["truncated"], 0)
 
 
 if __name__ == "__main__":
