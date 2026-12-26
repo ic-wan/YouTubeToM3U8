@@ -237,6 +237,8 @@ def main() -> None:
 
     sys.stdout.write("\n".join(output) + "\n")
     print(f"[SUMMARY] {json.dumps(stats, sort_keys=True)}", file=sys.stderr)
+    if stats["ok"] == 0:
+        raise SystemExit("Tidak ada stream berhasil diekstrak; playlist dianggap gagal.")
 
 
 if __name__ == "__main__":
