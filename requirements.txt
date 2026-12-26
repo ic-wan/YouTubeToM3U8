@@ -1,2 +1,2 @@
 requests
-streamlink
+yt-dlp==2026.12.12

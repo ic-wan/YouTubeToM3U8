@@ -1,0 +1,142 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import YouTubeLinkGrabber as grabber
+
+
+class YouTubeGrabberTests(unittest.TestCase):
+    def test_video_id_supported_url_variants(self):
+        cases = {
+            "abcdefghijk": "abcdefghijk",
+            "https://youtu.be/abcdefghijk?t=5": "abcdefghijk",
+            "https://www.youtube.com/watch?v=abcdefghijk": "abcdefghijk",
+            "https://www.youtube.com/live/abcdefghijk": "abcdefghijk",
+            "https://www.youtube.com/shorts/abcdefghijk": "abcdefghijk",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(grabber.video_id(source), expected)
+
+    def test_playlist_url_is_youtube_but_not_video_id(self):
+        source = "https://youtube.com/playlist?list=PL1234567890"
+        self.assertTrue(grabber.is_youtube_url(source))
+        self.assertIsNone(grabber.video_id(source))
+
+    def test_rejects_deceptive_youtube_hostnames(self):
+        for source in (
+            "https://youtube.com.attacker.example/watch?v=abcdefghijk",
+            "https://notyoutube.com/watch?v=abcdefghijk",
+            "https://youtu.be.attacker.example/abcdefghijk",
+        ):
+            with self.subTest(source=source):
+                self.assertFalse(grabber.is_youtube_url(source))
+                self.assertIsNone(grabber.video_id(source))
+
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_bare_video_id_is_normalized_to_watch_url(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({
+                "id": "abcdefghijk",
+                "title": "Bare ID",
+                "url": "https://cdn.example.test/live.m3u8",
+            }), stderr=""
+        )
+        grabber.extract_stream("abcdefghijk")
+        command = run.call_args.args[0]
+        self.assertIn("https://www.youtube.com/watch?v=abcdefghijk", command)
+
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_expand_playlist_to_individual_video_urls(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({
+                "entries": [
+                    {"id": "abcdefghijk", "title": "Live A"},
+                    {"id": "lmnopqrstuv", "title": "Live B"},
+                ]
+            }), stderr=""
+        )
+        rows = grabber.expand_source(
+            "https://youtube.com/playlist?list=PL1234567890"
+        )
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0][0], "Live A")
+        self.assertIn("abcdefghijk", rows[0][1])
+        self.assertIn("--flat-playlist", run.call_args.args[0])
+
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_extract_selected_media_url_from_json(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({
+                "id": "abcdefghijk",
+                "title": "Test live",
+                "url": "https://cdn.example.test/live.m3u8",
+            }), stderr=""
+        )
+        title, stream, vid = grabber.extract_stream(
+            "https://www.youtube.com/watch?v=abcdefghijk"
+        )
+        self.assertEqual(title, "Test live")
+        self.assertEqual(stream, "https://cdn.example.test/live.m3u8")
+        self.assertEqual(vid, "abcdefghijk")
+
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_extractor_failure_raises_clear_error(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="Private video"
+        )
+        with self.assertRaisesRegex(RuntimeError, "Private video"):
+            grabber.extract_stream(
+                "https://www.youtube.com/watch?v=abcdefghijk"
+            )
+
+    def test_parse_sources_preserves_legacy_two_line_format(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "youtubeLink.txt"
+            source.write_text(
+                "Example Channel || example.yt || Music\n"
+                "https://youtu.be/abcdefghijk\n",
+                encoding="utf-8",
+            )
+            with patch.object(grabber, "INPUT", source):
+                self.assertEqual(grabber.parse_sources(), [(
+                    "Example Channel", "example.yt", "Music",
+                    "https://youtu.be/abcdefghijk",
+                )])
+
+
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_extract_stream_falls_back_to_hls_format_url(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({
+                "id": "abcdefghijk",
+                "title": "Fallback live",
+                "formats": [
+                    {
+                        "url": "https://cdn.example.test/manifest.m3u8",
+                        "protocol": "m3u8_native",
+                        "acodec": "aac",
+                        "vcodec": "h264",
+                    }
+                ],
+            }), stderr=""
+        )
+        title, stream, vid = grabber.extract_stream(
+            "https://www.youtube.com/watch?v=abcdefghijk"
+        )
+        self.assertEqual(title, "Fallback live")
+        self.assertEqual(stream, "https://cdn.example.test/manifest.m3u8")
+        self.assertEqual(vid, "abcdefghijk")
+
+    def test_direct_hls_url_is_passed_through(self):
+        source = "https://cdn.example.test/live.m3u8?token=abc"
+        self.assertEqual(
+            grabber.extract_stream(source),
+            ("YouTube source", source, ""),
+        )
+
+if __name__ == "__main__":
+    unittest.main()
