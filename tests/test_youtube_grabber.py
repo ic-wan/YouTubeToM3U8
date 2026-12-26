@@ -131,5 +131,12 @@ class YouTubeGrabberTests(unittest.TestCase):
         self.assertEqual(stream, "https://cdn.example.test/manifest.m3u8")
         self.assertEqual(vid, "abcdefghijk")
 
+    def test_direct_hls_url_is_passed_through(self):
+        source = "https://cdn.example.test/live.m3u8?token=abc"
+        self.assertEqual(
+            grabber.extract_stream(source),
+            ("YouTube source", source, ""),
+        )
+
 if __name__ == "__main__":
     unittest.main()
