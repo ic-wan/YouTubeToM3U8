@@ -74,8 +74,8 @@ class YouTubeGrabberTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "youtubeLink.txt"
             source.write_text(
-                "Example Channel || example.yt || Music\\n"
-                "https://youtu.be/abcdefghijk\\n",
+                "Example Channel || example.yt || Music\n"
+                "https://youtu.be/abcdefghijk\n",
                 encoding="utf-8",
             )
             with patch.object(grabber, "INPUT", source):
