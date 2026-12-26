@@ -1,0 +1,89 @@
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import YouTubeLinkGrabber as grabber
+
+
+class YouTubeGrabberTests(unittest.TestCase):
+    def test_video_id_supported_url_variants(self):
+        cases = {
+            "abcdefghijk": "abcdefghijk",
+            "https://youtu.be/abcdefghijk?t=5": "abcdefghijk",
+            "https://www.youtube.com/watch?v=abcdefghijk": "abcdefghijk",
+            "https://www.youtube.com/live/abcdefghijk": "abcdefghijk",
+            "https://www.youtube.com/shorts/abcdefghijk": "abcdefghijk",
+        }
+        for source, expected in cases.items():
+            with self.subTest(source=source):
+                self.assertEqual(grabber.video_id(source), expected)
+
+    def test_playlist_url_is_youtube_but_not_video_id(self):
+        source = "https://youtube.com/playlist?list=PL1234567890"
+        self.assertTrue(grabber.is_youtube_url(source))
+        self.assertIsNone(grabber.video_id(source))
+
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_expand_playlist_to_individual_video_urls(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({
+                "entries": [
+                    {"id": "abcdefghijk", "title": "Live A"},
+                    {"id": "lmnopqrstuv", "title": "Live B"},
+                ]
+            }), stderr=""
+        )
+        rows = grabber.expand_source(
+            "https://youtube.com/playlist?list=PL1234567890"
+        )
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0][0], "Live A")
+        self.assertIn("abcdefghijk", rows[0][1])
+        self.assertIn("--flat-playlist", run.call_args.args[0])
+
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_extract_selected_media_url_from_json(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({
+                "id": "abcdefghijk",
+                "title": "Test live",
+                "url": "https://cdn.example.test/live.m3u8",
+            }), stderr=""
+        )
+        title, stream, vid = grabber.extract_stream(
+            "https://www.youtube.com/watch?v=abcdefghijk"
+        )
+        self.assertEqual(title, "Test live")
+        self.assertEqual(stream, "https://cdn.example.test/live.m3u8")
+        self.assertEqual(vid, "abcdefghijk")
+
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_extractor_failure_raises_clear_error(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="Private video"
+        )
+        with self.assertRaisesRegex(RuntimeError, "Private video"):
+            grabber.extract_stream(
+                "https://www.youtube.com/watch?v=abcdefghijk"
+            )
+
+    def test_parse_sources_preserves_legacy_two_line_format(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "youtubeLink.txt"
+            source.write_text(
+                "Example Channel || example.yt || Music\\n"
+                "https://youtu.be/abcdefghijk\\n",
+                encoding="utf-8",
+            )
+            with patch.object(grabber, "INPUT", source):
+                self.assertEqual(grabber.parse_sources(), [(
+                    "Example Channel", "example.yt", "Music",
+                    "https://youtu.be/abcdefghijk",
+                )])
+
+
+if __name__ == "__main__":
+    unittest.main()
