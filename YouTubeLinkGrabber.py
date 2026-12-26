@@ -215,7 +215,7 @@ def main() -> None:
 
                 title = (
                     extracted_title
-                    if source_name == "YouTube Stream" or source_name == "YouTube Playlist"
+                    if source_name in {"YouTube Stream", "YouTube Playlist", "YouTube Live"}
                     else clean(source_name if len(items) == 1 else item_title or extracted_title)
                 )
                 title = clean(title or item_title or "YouTube Stream")
