@@ -35,20 +35,29 @@ jobs:
           pip install -r requirements.txt
 
       - name: Grab Link and Update File
+        timeout-minutes: 20
         run: |
+          set -euo pipefail
           git config --global user.email "dp247@hll.localhost"
           git config --global user.name "dp247"
-          
+
           chmod +x exec_grabber.sh
-          python YouTubeLinkGrabber.py > youtube.m3u8
-          test -s youtube.m3u8
-          
-          git add -A
-          
+          temp_output="$(mktemp)"
+          trap 'rm -f "$temp_output"' EXIT
+          python YouTubeLinkGrabber.py > "$temp_output"
+
+          if ! grep -q '^#EXTINF:' "$temp_output"; then
+            echo "::error::Grabber menghasilkan nol channel; playlist lama tidak akan ditimpa."
+            exit 1
+          fi
+
+          mv "$temp_output" youtube.m3u8
+          git add youtube.m3u8
+
           if [ -n "$(git status --porcelain)" ]; then
             git commit -m "Auto update playlist: $(date -u +'%Y-%m-%d %H:%M:%S UTC')"
             git push
-            echo "File berhasil diperbarui dan di-push."
+            echo "Playlist tervalidasi dan berhasil di-push."
           else
-            echo "Tidak ada perubahan file (Skip push)."
+            echo "Tidak ada perubahan playlist (skip push)."
           fi
