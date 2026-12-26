@@ -3,6 +3,7 @@ name: YouTube Grabber Unit Tests
 on:
   push:
     branches:
+      - main
       - "fix/yt-dlp-live-engine"
     paths:
       - "YouTubeLinkGrabber.py"
