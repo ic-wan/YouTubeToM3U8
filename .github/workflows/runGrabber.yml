@@ -35,7 +35,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Grab Link and Update File
-        timeout-minutes: 20
+        timeout-minutes: 60
         run: |
           set -euo pipefail
           git config --global user.email "dp247@hll.localhost"
