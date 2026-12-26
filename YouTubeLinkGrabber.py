@@ -92,13 +92,17 @@ def run_ytdlp(url: str, args: list[str]) -> dict:
         raise RuntimeError("yt-dlp did not return valid JSON") from exc
 
 
+def is_playlist_source(target: str) -> bool:
+    """Return true only for YouTube playlist URLs, not individual watch URLs."""
+    parsed = urlparse(target.strip())
+    playlist_id = parse_qs(parsed.query).get("list", [""])[0]
+    return is_youtube_url(target) and bool(playlist_id) and parsed.path != "/watch"
+
+
 def expand_source(target: str) -> list[tuple[str, str]]:
     """Expand playlists into title/URL pairs; ordinary URLs remain one item."""
     target = target.strip()
-    parsed = urlparse(target)
-    playlist_id = parse_qs(parsed.query).get("list", [""])[0]
-    is_playlist = is_youtube_url(target) and bool(playlist_id) and parsed.path != "/watch"
-    if not is_playlist:
+    if not is_playlist_source(target):
         return [("", target)]
 
     data = run_ytdlp(
@@ -203,6 +207,7 @@ def resolve_source(source: tuple[str, str, str, str]) -> dict:
     result = {
         "youtube_source": is_youtube_url(target) or video_id(target) is not None,
         "expanded": 0,
+        "truncated": 0,
         "failed": 0,
         "youtube_ok": 0,
         "entries": [],
@@ -216,6 +221,12 @@ def resolve_source(source: tuple[str, str, str, str]) -> dict:
         return result
 
     result["expanded"] = len(items)
+    # yt-dlp is deliberately capped at PLAYLIST_LIMIT. Reaching that cap
+    # means completeness is unknown; report it explicitly instead of
+    # confusing a large set of independent video URLs with a truncated playlist.
+    result["truncated"] = int(
+        is_playlist_source(target) and len(items) >= PLAYLIST_LIMIT
+    )
     for item_title, item_url in items:
         try:
             extracted_title, stream_url, vid = extract_stream(item_url)
@@ -239,7 +250,7 @@ def resolve_source(source: tuple[str, str, str, str]) -> dict:
 def main() -> None:
     output = ["#EXTM3U"]
     seen_urls = set()
-    stats = {"ok": 0, "failed": 0, "expanded": 0, "youtube_sources": 0, "youtube_ok": 0}
+    stats = {"ok": 0, "failed": 0, "expanded": 0, "truncated": 0, "youtube_sources": 0, "youtube_ok": 0}
     sources = parse_sources()
 
     # Bounded concurrency reduces total runtime while limiting simultaneous
@@ -248,6 +259,7 @@ def main() -> None:
         for result in executor.map(resolve_source, sources):
             stats["youtube_sources"] += int(result["youtube_source"])
             stats["expanded"] += result["expanded"]
+            stats["truncated"] += result.get("truncated", 0)
             stats["failed"] += result["failed"]
             stats["youtube_ok"] += result["youtube_ok"]
             for message in result["errors"]:
