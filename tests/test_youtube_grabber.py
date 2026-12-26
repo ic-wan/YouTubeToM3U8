@@ -149,7 +149,7 @@ class YouTubeGrabberTests(unittest.TestCase):
             patch.object(grabber, "parse_sources", return_value=rows),
             patch.object(grabber, "ThreadPoolExecutor", ImmediateExecutor) as executor,
             redirect_stdout(stdout),
-            redirect_stderr(stderr),
+            redirect_stderr(stderr)
         ):
             grabber.main()
         self.assertEqual(stdout.getvalue().strip(), "#EXTM3U")
@@ -168,8 +168,8 @@ class YouTubeGrabberTests(unittest.TestCase):
                 raise RuntimeError("unavailable")
             return ("Channel A Live", "https://cdn.example.test/live.m3u8", "abcdefghijk")
         with (
-            patch.object(grabber, "parse_sources", return_value=rows)
-            patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)])
+            patch.object(grabber, "parse_sources", return_value=rows),
+            patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)]),
             patch.object(grabber, "extract_stream", side_effect=fake_extract)
         ):
             with redirect_stdout(stdout), redirect_stderr(stderr):
@@ -192,8 +192,8 @@ class YouTubeGrabberTests(unittest.TestCase):
                 raise RuntimeError("YouTube unavailable")
             return ("Existing HLS", target, "")
         with (
-            patch.object(grabber, "parse_sources", return_value=rows)
-            patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)])
+            patch.object(grabber, "parse_sources", return_value=rows),
+            patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)]),
             patch.object(grabber, "extract_stream", side_effect=fake_extract)
         ):
             with redirect_stdout(stdout), redirect_stderr(stderr):
@@ -238,8 +238,8 @@ class YouTubeGrabberTests(unittest.TestCase):
                 return iter(results)
 
         with (
-            patch.object(grabber, "parse_sources", return_value=rows)
-            patch.object(grabber, "ThreadPoolExecutor", ImmediateExecutor) as executor
+            patch.object(grabber, "parse_sources", return_value=rows),
+            patch.object(grabber, "ThreadPoolExecutor", ImmediateExecutor) as executor,
             redirect_stdout(stdout), redirect_stderr(stderr)
         ):
             grabber.main()
