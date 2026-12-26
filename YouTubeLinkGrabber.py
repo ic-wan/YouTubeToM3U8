@@ -29,7 +29,16 @@ def clean(value: str) -> str:
     return re.sub(r"[\r\n,]+", " ", value or "").strip()
 
 
+def is_youtube_url(target: str) -> bool:
+    try:
+        host = (urlparse(target.strip()).hostname or "").lower()
+        return host == "youtu.be" or host.endswith(("youtube.com", "youtube-nocookie.com"))
+    except Exception:
+        return False
+
+
 def video_id(target: str) -> str | None:
+    """Extract a video ID only for single-video URL patterns."""
     target = target.strip()
     if re.fullmatch(r"[A-Za-z0-9_-]{11}", target):
         return target
@@ -38,12 +47,14 @@ def video_id(target: str) -> str | None:
         host = (u.hostname or "").lower()
         if host in {"youtu.be", "www.youtu.be"}:
             candidate = u.path.strip("/").split("/")[0]
-        elif host.endswith("youtube.com") or host.endswith("youtube-nocookie.com"):
+        elif host.endswith(("youtube.com", "youtube-nocookie.com")):
             if u.path == "/watch":
                 candidate = parse_qs(u.query).get("v", [""])[0]
-            else:
+            elif u.path.startswith(("/live/", "/embed/", "/shorts/")):
                 parts = [p for p in u.path.split("/") if p]
-                candidate = parts[-1] if parts else ""
+                candidate = parts[1] if len(parts) > 1 else ""
+            else:
+                candidate = ""
         else:
             return None
         return candidate if re.fullmatch(r"[A-Za-z0-9_-]{11}", candidate) else None
@@ -58,10 +69,12 @@ def resolve(target: str) -> tuple[str | None, str | None, str]:
         return None, target, "direct_hls"
 
     vid = video_id(target)
-    if not vid:
+    if is_youtube_url(target):
+        url = target
+    elif vid:
+        url = f"https://www.youtube.com/watch?v={vid}"
+    else:
         return None, None, "unsupported_url"
-
-    url = f"https://www.youtube.com/watch?v={vid}"
     cmd = [
         sys.executable, "-m", "yt_dlp",
         "--dump-single-json", "--no-warnings", "--no-playlist",
@@ -78,7 +91,7 @@ def resolve(target: str) -> tuple[str | None, str | None, str]:
             detail = (proc.stderr or proc.stdout or "yt-dlp failed").strip()
             return None, None, "extractor_error:" + detail[-240:]
         data = json.loads(proc.stdout)
-        title = clean(data.get("title") or f"YouTube Live {vid}")
+        title = clean(data.get("title") or ("YouTube Live " + (vid or "source")))
         live_status = data.get("live_status")
         if live_status not in {"is_live", "is_upcoming", "was_live", "post_live"} and not data.get("is_live"):
             # Some YouTube live entries omit live_status; allow only when a
