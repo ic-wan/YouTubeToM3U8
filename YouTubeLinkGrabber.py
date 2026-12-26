@@ -97,21 +97,33 @@ def resolve(target: str) -> tuple[str | None, str | None, str]:
             # Some YouTube live entries omit live_status; allow only when a
             # direct HLS manifest is explicitly returned.
             pass
-        hls = data.get("manifest_url")
-        if not hls:
-            requested = data.get("requested_formats") or []
-            for fmt in requested:
-                if fmt.get("manifest_url"):
-                    hls = fmt["manifest_url"]
-                    break
-        if not hls:
-            # yt-dlp may expose a concrete HLS format URL rather than a manifest_url.
-            for fmt in data.get("formats") or []:
-                candidate = fmt.get("url", "")
-                protocol = fmt.get("protocol", "")
-                if candidate and ("m3u8" in protocol or ".m3u8" in candidate):
-                    hls = candidate
-                    break
+        # Prefer the actual format URL emitted by yt-dlp. For YouTube live
+        # playback this may be an HLS manifest URL, or a segmented HTTP stream.
+        # Never assume top-level manifest_url exists in --dump-single-json.
+        hls = None
+        candidates = []
+        for fmt in data.get("requested_formats") or []:
+            candidates.append(fmt)
+        if data.get("requested_downloads"):
+            for item in data["requested_downloads"]:
+                candidates.append(item.get("info_dict") or item)
+        candidates.extend(data.get("formats") or [])
+        # If --format selected a single format, yt-dlp may expose its URL here.
+        if data.get("url"):
+            candidates.insert(0, data)
+        for fmt in candidates:
+            candidate = fmt.get("url", "")
+            protocol = fmt.get("protocol", "")
+            manifest = fmt.get("manifest_url", "")
+            if manifest and (".m3u8" in manifest or "m3u8" in protocol):
+                hls = manifest
+                break
+            if candidate and ("m3u8" in protocol or ".m3u8" in candidate):
+                hls = candidate
+                break
+            if candidate and protocol in {"http", "https"} and fmt.get("is_live"):
+                hls = candidate
+                break
         if not hls:
             return title, None, "no_hls_manifest"
         return title, hls, "ok"
