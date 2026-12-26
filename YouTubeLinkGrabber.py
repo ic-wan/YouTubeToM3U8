@@ -134,8 +134,8 @@ def extract_stream(target: str) -> tuple[str, str, str]:
         target,
         [
             "--no-playlist",
+            "--js-runtimes", "node",
             "--format", "best[protocol*=m3u8]/best[acodec!=none][vcodec!=none]/best",
-            "--extractor-args", "youtube:player_client=tv,ios,web_safari",
         ],
     )
     title = clean(data.get("title") or "YouTube Stream")
