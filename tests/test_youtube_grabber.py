@@ -198,5 +198,53 @@ class YouTubeGrabberTests(unittest.TestCase):
         self.assertIn('"youtube_sources": 1', stderr.getvalue())
         self.assertIn('"youtube_ok": 0', stderr.getvalue())
 
+
+    def test_main_uses_bounded_workers_and_preserves_source_order(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        rows = [
+            ("Channel A", "channel.a", "News", "https://youtube.com/watch?v=abcdefghijk"),
+            ("Channel B", "channel.b", "News", "https://youtube.com/watch?v=lmnopqrstuv"),
+        ]
+        results = [
+            {
+                "youtube_source": True, "expanded": 1, "failed": 0, "youtube_ok": 1,
+                "entries": [("Channel A", "channel.a", "https://cdn.example.test/a.m3u8")],
+                "errors": [],
+            },
+            {
+                "youtube_source": True, "expanded": 1, "failed": 0, "youtube_ok": 1,
+                "entries": [("Channel B", "channel.b", "https://cdn.example.test/b.m3u8")],
+                "errors": [],
+            },
+        ]
+
+        class ImmediateExecutor:
+            def __init__(self, max_workers):
+                self.max_workers = max_workers
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def map(self, fn, sources):
+                return iter(results)
+
+        with patch.object(grabber, "parse_sources", return_value=rows), \\
+             patch.object(grabber, "ThreadPoolExecutor", ImmediateExecutor) as executor, \\
+             redirect_stdout(stdout), redirect_stderr(stderr):
+            grabber.main()
+
+        self.assertEqual(executor.call_args.kwargs["max_workers"], 6)
+        output = stdout.getvalue()
+        self.assertLess(output.index("Channel A"), output.index("Channel B"))
+        self.assertIn("https://cdn.example.test/a.m3u8", output)
+        self.assertIn("https://cdn.example.test/b.m3u8", output)
+        self.assertIn('"ok": 2', stderr.getvalue())
+        self.assertIn('"youtube_ok": 2', stderr.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
