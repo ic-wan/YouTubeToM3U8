@@ -145,12 +145,13 @@ class YouTubeGrabberTests(unittest.TestCase):
         stdout = io.StringIO()
         stderr = io.StringIO()
         rows = [("Channel A", "channel.a", "News", "https://youtube.com/watch?v=abcdefghijk")]
-        with patch.object(grabber, "parse_sources", return_value=rows), \
-             patch.object(grabber, "expand_source", return_value=[("", rows[0][3])]), \
-             patch.object(grabber, "extract_stream", side_effect=RuntimeError("unavailable")):
-            with redirect_stdout(stdout), redirect_stderr(stderr):
-                with self.assertRaisesRegex(SystemExit, "Tidak ada stream berhasil"):
-                    grabber.main()
+        with (
+            patch.object(grabber, "parse_sources", return_value=rows),
+            patch.object(grabber, "ThreadPoolExecutor", ImmediateExecutor) as executor,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            grabber.main()
         self.assertEqual(stdout.getvalue().strip(), "#EXTM3U")
         self.assertIn('"ok": 0', stderr.getvalue())
         self.assertIn('"failed": 1', stderr.getvalue())
