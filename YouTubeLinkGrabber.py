@@ -32,10 +32,9 @@ def clean(value: str) -> str:
 
 def is_youtube_url(target: str) -> bool:
     try:
-        host = (urlparse(target.strip()).hostname or "").lower()
-        return host == "youtu.be" or host.endswith(
-            ("youtube.com", "youtube-nocookie.com")
-        )
+        host = (urlparse(target.strip()).hostname or "").lower().rstrip(".")
+        allowed = ("youtube.com", "youtube-nocookie.com", "youtu.be")
+        return any(host == domain or host.endswith("." + domain) for domain in allowed)
     except Exception:
         return False
 
@@ -46,10 +45,12 @@ def video_id(target: str) -> str | None:
         return target
     try:
         parsed = urlparse(target)
-        host = (parsed.hostname or "").lower()
-        if host in {"youtu.be", "www.youtu.be"}:
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if not is_youtube_url(target):
+            return None
+        if host == "youtu.be" or host.endswith(".youtu.be"):
             candidate = parsed.path.strip("/").split("/")[0]
-        elif host.endswith(("youtube.com", "youtube-nocookie.com")):
+        elif host == "youtube.com" or host.endswith(".youtube.com") or host == "youtube-nocookie.com" or host.endswith(".youtube-nocookie.com"):
             if parsed.path == "/watch":
                 candidate = parse_qs(parsed.query).get("v", [""])[0]
             elif parsed.path.startswith(("/live/", "/embed/", "/shorts/")):
@@ -129,6 +130,8 @@ def extract_stream(target: str) -> tuple[str, str, str]:
 
     if not is_youtube_url(target) and not video_id(target):
         raise RuntimeError("URL tidak dikenali sebagai URL YouTube atau HLS")
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", target.strip()):
+        target = f"https://www.youtube.com/watch?v={target.strip()}"
 
     data = run_ytdlp(
         target,
