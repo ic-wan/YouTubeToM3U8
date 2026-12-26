@@ -176,5 +176,27 @@ class YouTubeGrabberTests(unittest.TestCase):
         self.assertIn('"ok": 1', stderr.getvalue())
         self.assertIn('"failed": 1', stderr.getvalue())
 
+
+    def test_main_fails_when_all_youtube_sources_fail_even_if_direct_hls_works(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        rows = [
+            ("Existing HLS", "hls.channel", "News", "https://cdn.example.test/live.m3u8"),
+            ("YouTube A", "youtube.a", "Music", "https://youtube.com/watch?v=abcdefghijk"),
+        ]
+        def fake_extract(target):
+            if "youtube.com" in target:
+                raise RuntimeError("YouTube unavailable")
+            return ("Existing HLS", target, "")
+        with patch.object(grabber, "parse_sources", return_value=rows), \
+             patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)]), \
+             patch.object(grabber, "extract_stream", side_effect=fake_extract):
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                with self.assertRaisesRegex(SystemExit, "Semua sumber YouTube gagal"):
+                    grabber.main()
+        self.assertIn("#EXTINF:", stdout.getvalue())
+        self.assertIn('"youtube_sources": 1', stderr.getvalue())
+        self.assertIn('"youtube_ok": 0', stderr.getvalue())
+
 if __name__ == "__main__":
     unittest.main()
