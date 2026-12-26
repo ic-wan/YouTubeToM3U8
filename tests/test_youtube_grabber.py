@@ -167,8 +167,8 @@ class YouTubeGrabberTests(unittest.TestCase):
             if "lmnopqrstuv" in target:
                 raise RuntimeError("unavailable")
             return ("Channel A Live", "https://cdn.example.test/live.m3u8", "abcdefghijk")
-        with patch.object(grabber, "parse_sources", return_value=rows), \
-             patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)]), \
+        with patch.object(grabber, "parse_sources", return_value=rows),
+             patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)]),
              patch.object(grabber, "extract_stream", side_effect=fake_extract):
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 grabber.main()
@@ -189,8 +189,8 @@ class YouTubeGrabberTests(unittest.TestCase):
             if "youtube.com" in target:
                 raise RuntimeError("YouTube unavailable")
             return ("Existing HLS", target, "")
-        with patch.object(grabber, "parse_sources", return_value=rows), \
-             patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)]), \
+        with patch.object(grabber, "parse_sources", return_value=rows),
+             patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)]),
              patch.object(grabber, "extract_stream", side_effect=fake_extract):
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 with self.assertRaisesRegex(SystemExit, "Semua sumber YouTube gagal"):
@@ -233,8 +233,8 @@ class YouTubeGrabberTests(unittest.TestCase):
             def map(self, fn, sources):
                 return iter(results)
 
-        with patch.object(grabber, "parse_sources", return_value=rows), \\
-             patch.object(grabber, "ThreadPoolExecutor", ImmediateExecutor) as executor, \\
+        with patch.object(grabber, "parse_sources", return_value=rows),
+             patch.object(grabber, "ThreadPoolExecutor", ImmediateExecutor) as executor,
              redirect_stdout(stdout), redirect_stderr(stderr):
             grabber.main()
 
