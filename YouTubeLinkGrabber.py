@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Reliable YouTube live HLS resolver for YouTubeToM3U8.
+"""YouTube live/video source resolver producing an IPTV M3U playlist.
 
-Input format remains compatible:
+Input format (compatible with the historical repository):
 Channel Name || Channel ID || Category
 YouTube URL
 
-The engine resolves live URLs with yt-dlp JSON output; failures are isolated
-per source and never emit extractor error text into the M3U playlist.
+Playlist URLs are expanded into individual entries. Extractor diagnostics go
+only to stderr; stdout always remains a valid M3U document.
 """
 from __future__ import annotations
 
@@ -15,14 +15,15 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlparse, parse_qs
+from urllib.parse import parse_qs, urlparse
 
 INPUT = Path("youtubeLink.txt")
-YTDLP_TIMEOUT = 45
-HEADERS = {
-    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36",
-    "Accept-Language": "en-US,en;q=0.9",
-}
+REQUEST_TIMEOUT = 45
+PLAYLIST_LIMIT = 30
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "Chrome/131.0.0.0 Safari/537.36"
+)
 
 
 def clean(value: str) -> str:
@@ -32,26 +33,27 @@ def clean(value: str) -> str:
 def is_youtube_url(target: str) -> bool:
     try:
         host = (urlparse(target.strip()).hostname or "").lower()
-        return host == "youtu.be" or host.endswith(("youtube.com", "youtube-nocookie.com"))
+        return host == "youtu.be" or host.endswith(
+            ("youtube.com", "youtube-nocookie.com")
+        )
     except Exception:
         return False
 
 
 def video_id(target: str) -> str | None:
-    """Extract a video ID only for single-video URL patterns."""
     target = target.strip()
     if re.fullmatch(r"[A-Za-z0-9_-]{11}", target):
         return target
     try:
-        u = urlparse(target)
-        host = (u.hostname or "").lower()
+        parsed = urlparse(target)
+        host = (parsed.hostname or "").lower()
         if host in {"youtu.be", "www.youtu.be"}:
-            candidate = u.path.strip("/").split("/")[0]
+            candidate = parsed.path.strip("/").split("/")[0]
         elif host.endswith(("youtube.com", "youtube-nocookie.com")):
-            if u.path == "/watch":
-                candidate = parse_qs(u.query).get("v", [""])[0]
-            elif u.path.startswith(("/live/", "/embed/", "/shorts/")):
-                parts = [p for p in u.path.split("/") if p]
+            if parsed.path == "/watch":
+                candidate = parse_qs(parsed.query).get("v", [""])[0]
+            elif parsed.path.startswith(("/live/", "/embed/", "/shorts/")):
+                parts = [part for part in parsed.path.split("/") if part]
                 candidate = parts[1] if len(parts) > 1 else ""
             else:
                 candidate = ""
@@ -62,128 +64,174 @@ def video_id(target: str) -> str | None:
         return None
 
 
-def resolve(target: str) -> tuple[str | None, str | None, str]:
-    """Return title, HLS URL, diagnostic status."""
-    target = target.strip()
-    if re.match(r"^https?://", target, re.I) and ".m3u8" in urlparse(target).path.lower() and "youtube.com" not in target:
-        return None, target, "direct_hls"
-
-    vid = video_id(target)
-    if is_youtube_url(target):
-        url = target
-    elif vid:
-        url = f"https://www.youtube.com/watch?v={vid}"
-    else:
-        return None, None, "unsupported_url"
-    cmd = [
+def run_ytdlp(url: str, args: list[str]) -> dict:
+    command = [
         sys.executable, "-m", "yt_dlp",
-        "--dump-single-json", "--no-warnings", "--no-playlist",
-        "--socket-timeout", "20", "--extractor-retries", "2",
-        "--format", "best[protocol=m3u8_native]/best[protocol=m3u8]/best",
-        "--extractor-args", "youtube:player_client=tv,mweb,ios",
-        "--user-agent", HEADERS["User-Agent"],
+        "--dump-single-json",
+        "--no-warnings",
+        "--no-call-home",
+        "--socket-timeout", "20",
+        "--extractor-retries", "2",
+        "--user-agent", USER_AGENT,
+        *args,
         url,
     ]
+    result = subprocess.run(
+        command, capture_output=True, text=True,
+        timeout=REQUEST_TIMEOUT, check=False,
+    )
+    if result.returncode != 0:
+        message = (result.stderr or result.stdout or "yt-dlp returned an error").strip()
+        raise RuntimeError(message[-500:])
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=YTDLP_TIMEOUT, check=False)
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or "yt-dlp failed").strip()
-            return None, None, "extractor_error:" + detail[-240:]
-        data = json.loads(proc.stdout)
-        title = clean(data.get("title") or ("YouTube Live " + (vid or "source")))
-        live_status = data.get("live_status")
-        if live_status not in {"is_live", "is_upcoming", "was_live", "post_live"} and not data.get("is_live"):
-            # Some YouTube live entries omit live_status; allow only when a
-            # direct HLS manifest is explicitly returned.
-            pass
-        # Prefer the actual format URL emitted by yt-dlp. For YouTube live
-        # playback this may be an HLS manifest URL, or a segmented HTTP stream.
-        # Never assume top-level manifest_url exists in --dump-single-json.
-        hls = None
-        candidates = []
-        for fmt in data.get("requested_formats") or []:
-            candidates.append(fmt)
-        if data.get("requested_downloads"):
-            for item in data["requested_downloads"]:
-                candidates.append(item.get("info_dict") or item)
-        candidates.extend(data.get("formats") or [])
-        # If --format selected a single format, yt-dlp may expose its URL here.
-        if data.get("url"):
-            candidates.insert(0, data)
-        for fmt in candidates:
-            candidate = fmt.get("url", "")
-            protocol = fmt.get("protocol", "")
-            manifest = fmt.get("manifest_url", "")
-            if manifest and (".m3u8" in manifest or "m3u8" in protocol):
-                hls = manifest
-                break
-            if candidate and ("m3u8" in protocol or ".m3u8" in candidate):
-                hls = candidate
-                break
-            if candidate and protocol in {"http", "https"} and fmt.get("is_live"):
-                hls = candidate
-                break
-        if not hls:
-            return title, None, "no_hls_manifest"
-        return title, hls, "ok"
-    except subprocess.TimeoutExpired:
-        return None, None, "timeout"
-    except (json.JSONDecodeError, OSError) as exc:
-        return None, None, "engine_error:" + str(exc)
+        return json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("yt-dlp did not return valid JSON") from exc
 
 
-def parse_sources():
-    lines = [x.strip() for x in INPUT.read_text(encoding="utf-8-sig").splitlines()]
+def expand_source(target: str) -> list[tuple[str, str]]:
+    """Expand playlists into title/URL pairs; ordinary URLs remain one item."""
+    target = target.strip()
+    parsed = urlparse(target)
+    playlist_id = parse_qs(parsed.query).get("list", [""])[0]
+    is_playlist = is_youtube_url(target) and bool(playlist_id) and parsed.path != "/watch"
+    if not is_playlist:
+        return [("", target)]
+
+    data = run_ytdlp(
+        target,
+        ["--flat-playlist", "--playlist-end", str(PLAYLIST_LIMIT)],
+    )
+    expanded = []
+    for item in data.get("entries") or []:
+        if not item:
+            continue
+        item_id = item.get("id")
+        item_url = item.get("webpage_url") or item.get("original_url")
+        if not item_url and item_id:
+            item_url = f"https://www.youtube.com/watch?v={item_id}"
+        if item_url:
+            expanded.append((clean(item.get("title") or ""), item_url))
+    if not expanded:
+        raise RuntimeError("Playlist tidak berisi video yang dapat dibaca")
+    return expanded
+
+
+def extract_stream(target: str) -> tuple[str, str, str]:
+    """Return title, direct media URL and source video ID."""
+    parsed = urlparse(target)
+    if (
+        parsed.scheme in {"http", "https"}
+        and ".m3u8" in parsed.path.lower()
+        and not is_youtube_url(target)
+    ):
+        return "YouTube source", target, ""
+
+    if not is_youtube_url(target) and not video_id(target):
+        raise RuntimeError("URL tidak dikenali sebagai URL YouTube atau HLS")
+
+    data = run_ytdlp(
+        target,
+        [
+            "--no-playlist",
+            "--format", "best[protocol*=m3u8]/best[acodec!=none][vcodec!=none]/best",
+            "--extractor-args", "youtube:player_client=tv,ios,web_safari",
+        ],
+    )
+    title = clean(data.get("title") or "YouTube Stream")
+    vid = data.get("id") or video_id(target) or ""
+
+    # --dump-single-json normally exposes the selected format at top level.
+    stream_url = data.get("url")
+    if not stream_url:
+        choices = list(data.get("requested_formats") or [])
+        choices.extend(data.get("formats") or [])
+        for fmt in choices:
+            candidate = fmt.get("url")
+            if not candidate:
+                continue
+            protocol = (fmt.get("protocol") or "").lower()
+            has_audio = fmt.get("acodec") not in (None, "none")
+            has_video = fmt.get("vcodec") not in (None, "none")
+            if "m3u8" in protocol or ".m3u8" in candidate:
+                stream_url = candidate
+                break
+            if has_audio and has_video:
+                stream_url = candidate
+                break
+    if not stream_url:
+        raise RuntimeError("yt-dlp tidak menemukan URL media yang dapat diputar")
+    return title, stream_url, vid
+
+
+def parse_sources() -> list[tuple[str, str, str, str]]:
+    if not INPUT.exists():
+        raise FileNotFoundError(f"{INPUT} not found")
+    lines = [line.strip() for line in INPUT.read_text(encoding="utf-8-sig").splitlines()]
     rows = []
-    i = 0
-    while i < len(lines):
-        line = lines[i]
-        if not line or line.startswith("#") or line.startswith("##"):
-            i += 1
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line or line.startswith("#"):
+            index += 1
             continue
         if "||" in line:
-            bits = [x.strip() for x in line.split("||")]
-            name = bits[0] if bits and bits[0] else "YouTube Live"
-            channel_id = bits[1] if len(bits) > 1 and bits[1] else "youtube.live"
-            category = bits[2] if len(bits) > 2 and bits[2] else "Youtube"
-            i += 1
-            while i < len(lines) and not lines[i]:
-                i += 1
-            if i < len(lines) and lines[i] and not lines[i].startswith("#") and "||" not in lines[i]:
-                rows.append((name, channel_id, category, lines[i]))
-                i += 1
+            fields = [part.strip() for part in line.split("||")]
+            name = fields[0] if fields and fields[0] else "YouTube Stream"
+            channel_id = fields[1] if len(fields) > 1 and fields[1] else "youtube.stream"
+            category = fields[2] if len(fields) > 2 and fields[2] else "Youtube"
+            index += 1
+            while index < len(lines) and not lines[index]:
+                index += 1
+            if index < len(lines) and lines[index] and "||" not in lines[index]:
+                rows.append((name, channel_id, category, lines[index]))
+                index += 1
             continue
-        # A bare URL is supported; metadata is inferred from extracted title.
-        rows.append(("YouTube Live", "youtube.live", "Youtube", line))
-        i += 1
+        rows.append(("YouTube Stream", "youtube.stream", "Youtube", line))
+        index += 1
     return rows
 
 
-def main():
-    if not INPUT.exists():
-        raise SystemExit("youtubeLink.txt not found")
+def main() -> None:
     output = ["#EXTM3U"]
-    seen = set()
-    stats = {"ok": 0, "failed": 0}
-    for name, channel_id, category, target in parse_sources():
-        title, stream, status = resolve(target)
-        if not stream:
+    seen_urls = set()
+    stats = {"ok": 0, "failed": 0, "expanded": 0}
+
+    for source_name, source_id, _category, target in parse_sources():
+        try:
+            items = expand_source(target)
+        except Exception as exc:
             stats["failed"] += 1
-            print(f"[SKIP] {name}: {status}", file=sys.stderr)
+            print(f"[PLAYLIST-ERROR] {source_name}: {exc}", file=sys.stderr)
             continue
-        final_name = title if name == "YouTube Live" else clean(name)
-        final_id = clean(channel_id) or "youtube.live"
-        final_group = "Youtube" if not category.strip() else clean(category)
-        if stream in seen:
-            continue
-        seen.add(stream)
-        output.append(
-            f'#EXTINF:-1 tvg-id="{final_id}" tvg-name="{clean(final_name)}" group-title="{final_group}",{clean(final_name)}'
-        )
-        output.append(stream)
-        stats["ok"] += 1
-        print(f"[OK] {final_name}", file=sys.stderr)
+
+        stats["expanded"] += len(items)
+        for item_title, item_url in items:
+            try:
+                extracted_title, stream_url, vid = extract_stream(item_url)
+                if stream_url in seen_urls:
+                    continue
+                seen_urls.add(stream_url)
+
+                title = (
+                    extracted_title
+                    if source_name == "YouTube Stream" or source_name == "YouTube Playlist"
+                    else clean(source_name if len(items) == 1 else item_title or extracted_title)
+                )
+                title = clean(title or item_title or "YouTube Stream")
+                base_id = clean(source_id) or "youtube.stream"
+                entry_id = f"{base_id}.{vid}" if len(items) > 1 and vid else base_id
+                output.append(
+                    f'#EXTINF:-1 tvg-id="{entry_id}" '
+                    f'tvg-name="{title}" group-title="Youtube",{title}'
+                )
+                output.append(stream_url)
+                stats["ok"] += 1
+                print(f"[OK] {title}", file=sys.stderr)
+            except Exception as exc:
+                stats["failed"] += 1
+                print(f"[SOURCE-ERROR] {item_url}: {exc}", file=sys.stderr)
+
     sys.stdout.write("\n".join(output) + "\n")
     print(f"[SUMMARY] {json.dumps(stats, sort_keys=True)}", file=sys.stderr)
 
