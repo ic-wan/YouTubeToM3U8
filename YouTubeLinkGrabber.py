@@ -198,9 +198,12 @@ def parse_sources() -> list[tuple[str, str, str, str]]:
 def main() -> None:
     output = ["#EXTM3U"]
     seen_urls = set()
-    stats = {"ok": 0, "failed": 0, "expanded": 0}
+    stats = {"ok": 0, "failed": 0, "expanded": 0, "youtube_sources": 0, "youtube_ok": 0}
 
     for source_name, source_id, _category, target in parse_sources():
+        is_youtube_source = is_youtube_url(target) or video_id(target) is not None
+        if is_youtube_source:
+            stats["youtube_sources"] += 1
         try:
             items = expand_source(target)
         except Exception as exc:
@@ -230,6 +233,8 @@ def main() -> None:
                 )
                 output.append(stream_url)
                 stats["ok"] += 1
+                if is_youtube_url(item_url) or video_id(item_url) is not None:
+                    stats["youtube_ok"] += 1
                 print(f"[OK] {title}", file=sys.stderr)
             except Exception as exc:
                 stats["failed"] += 1
@@ -239,6 +244,8 @@ def main() -> None:
     print(f"[SUMMARY] {json.dumps(stats, sort_keys=True)}", file=sys.stderr)
     if stats["ok"] == 0:
         raise SystemExit("Tidak ada stream berhasil diekstrak; playlist dianggap gagal.")
+    if stats["youtube_sources"] > 0 and stats["youtube_ok"] == 0:
+        raise SystemExit("Semua sumber YouTube gagal diekstrak; playlist lama harus dipertahankan.")
 
 
 if __name__ == "__main__":
