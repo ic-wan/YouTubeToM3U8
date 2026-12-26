@@ -26,6 +26,29 @@ class YouTubeGrabberTests(unittest.TestCase):
         self.assertTrue(grabber.is_youtube_url(source))
         self.assertIsNone(grabber.video_id(source))
 
+    def test_rejects_deceptive_youtube_hostnames(self):
+        for source in (
+            "https://youtube.com.attacker.example/watch?v=abcdefghijk",
+            "https://notyoutube.com/watch?v=abcdefghijk",
+            "https://youtu.be.attacker.example/abcdefghijk",
+        ):
+            with self.subTest(source=source):
+                self.assertFalse(grabber.is_youtube_url(source))
+                self.assertIsNone(grabber.video_id(source))
+
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_bare_video_id_is_normalized_to_watch_url(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({
+                "id": "abcdefghijk",
+                "title": "Bare ID",
+                "url": "https://cdn.example.test/live.m3u8",
+            }), stderr=""
+        )
+        grabber.extract_stream("abcdefghijk")
+        command = run.call_args.args[0]
+        self.assertIn("https://www.youtube.com/watch?v=abcdefghijk", command)
+
     @patch("YouTubeLinkGrabber.subprocess.run")
     def test_expand_playlist_to_individual_video_urls(self, run):
         run.return_value = subprocess.CompletedProcess(
