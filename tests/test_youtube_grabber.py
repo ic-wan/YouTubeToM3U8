@@ -1,7 +1,9 @@
+import io
 import json
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -137,6 +139,42 @@ class YouTubeGrabberTests(unittest.TestCase):
             grabber.extract_stream(source),
             ("YouTube source", source, ""),
         )
+
+
+    def test_main_fails_when_all_sources_fail(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        rows = [("Channel A", "channel.a", "News", "https://youtube.com/watch?v=abcdefghijk")]
+        with patch.object(grabber, "parse_sources", return_value=rows), \
+             patch.object(grabber, "expand_source", return_value=[("", rows[0][3])]), \
+             patch.object(grabber, "extract_stream", side_effect=RuntimeError("unavailable")):
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                with self.assertRaisesRegex(SystemExit, "Tidak ada stream berhasil"):
+                    grabber.main()
+        self.assertEqual(stdout.getvalue().strip(), "#EXTM3U")
+        self.assertIn('"ok": 0', stderr.getvalue())
+        self.assertIn('"failed": 1', stderr.getvalue())
+
+    def test_main_keeps_valid_output_when_some_sources_fail(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        rows = [
+            ("Channel A", "channel.a", "News", "https://youtube.com/watch?v=abcdefghijk"),
+            ("Channel B", "channel.b", "News", "https://youtube.com/watch?v=lmnopqrstuv"),
+        ]
+        def fake_extract(target):
+            if "lmnopqrstuv" in target:
+                raise RuntimeError("unavailable")
+            return ("Channel A Live", "https://cdn.example.test/live.m3u8", "abcdefghijk")
+        with patch.object(grabber, "parse_sources", return_value=rows), \
+             patch.object(grabber, "expand_source", side_effect=lambda target: [("", target)]), \
+             patch.object(grabber, "extract_stream", side_effect=fake_extract):
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                grabber.main()
+        self.assertIn('#EXTINF:-1 tvg-id="channel.a"', stdout.getvalue())
+        self.assertIn("https://cdn.example.test/live.m3u8", stdout.getvalue())
+        self.assertIn('"ok": 1', stderr.getvalue())
+        self.assertIn('"failed": 1', stderr.getvalue())
 
 if __name__ == "__main__":
     unittest.main()
