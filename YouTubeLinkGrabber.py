@@ -14,12 +14,14 @@ import json
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 INPUT = Path("youtubeLink.txt")
 REQUEST_TIMEOUT = 45
 PLAYLIST_LIMIT = 30
+MAX_WORKERS = 6
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "Chrome/131.0.0.0 Safari/537.36"
@@ -195,52 +197,75 @@ def parse_sources() -> list[tuple[str, str, str, str]]:
     return rows
 
 
+def resolve_source(source: tuple[str, str, str, str]) -> dict:
+    """Resolve one configured source without mutating shared playlist state."""
+    source_name, source_id, _category, target = source
+    result = {
+        "youtube_source": is_youtube_url(target) or video_id(target) is not None,
+        "expanded": 0,
+        "failed": 0,
+        "youtube_ok": 0,
+        "entries": [],
+        "errors": [],
+    }
+    try:
+        items = expand_source(target)
+    except Exception as exc:
+        result["failed"] += 1
+        result["errors"].append(f"[PLAYLIST-ERROR] {source_name}: {exc}")
+        return result
+
+    result["expanded"] = len(items)
+    for item_title, item_url in items:
+        try:
+            extracted_title, stream_url, vid = extract_stream(item_url)
+            title = (
+                extracted_title
+                if source_name in {"YouTube Stream", "YouTube Playlist", "YouTube Live"}
+                else clean(source_name if len(items) == 1 else item_title or extracted_title)
+            )
+            title = clean(title or item_title or "YouTube Stream")
+            base_id = clean(source_id) or "youtube.stream"
+            entry_id = f"{base_id}.{vid}" if len(items) > 1 and vid else base_id
+            result["entries"].append((title, entry_id, stream_url))
+            if is_youtube_url(item_url) or video_id(item_url) is not None:
+                result["youtube_ok"] += 1
+        except Exception as exc:
+            result["failed"] += 1
+            result["errors"].append(f"[SOURCE-ERROR] {item_url}: {exc}")
+    return result
+
+
 def main() -> None:
     output = ["#EXTM3U"]
     seen_urls = set()
     stats = {"ok": 0, "failed": 0, "expanded": 0, "youtube_sources": 0, "youtube_ok": 0}
+    sources = parse_sources()
 
-    for source_name, source_id, _category, target in parse_sources():
-        is_youtube_source = is_youtube_url(target) or video_id(target) is not None
-        if is_youtube_source:
-            stats["youtube_sources"] += 1
-        try:
-            items = expand_source(target)
-        except Exception as exc:
-            stats["failed"] += 1
-            print(f"[PLAYLIST-ERROR] {source_name}: {exc}", file=sys.stderr)
-            continue
+    # Bounded concurrency reduces total runtime while limiting simultaneous
+    # requests to YouTube. executor.map preserves input order for stable M3U output.
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+        for result in executor.map(resolve_source, sources):
+            stats["youtube_sources"] += int(result["youtube_source"])
+            stats["expanded"] += result["expanded"]
+            stats["failed"] += result["failed"]
+            stats["youtube_ok"] += result["youtube_ok"]
+            for message in result["errors"]:
+                print(message, file=sys.stderr)
 
-        stats["expanded"] += len(items)
-        for item_title, item_url in items:
-            try:
-                extracted_title, stream_url, vid = extract_stream(item_url)
+            for title, entry_id, stream_url in result["entries"]:
                 if stream_url in seen_urls:
                     continue
                 seen_urls.add(stream_url)
-
-                title = (
-                    extracted_title
-                    if source_name in {"YouTube Stream", "YouTube Playlist", "YouTube Live"}
-                    else clean(source_name if len(items) == 1 else item_title or extracted_title)
-                )
-                title = clean(title or item_title or "YouTube Stream")
-                base_id = clean(source_id) or "youtube.stream"
-                entry_id = f"{base_id}.{vid}" if len(items) > 1 and vid else base_id
                 output.append(
                     f'#EXTINF:-1 tvg-id="{entry_id}" '
                     f'tvg-name="{title}" group-title="Youtube",{title}'
                 )
                 output.append(stream_url)
                 stats["ok"] += 1
-                if is_youtube_url(item_url) or video_id(item_url) is not None:
-                    stats["youtube_ok"] += 1
                 print(f"[OK] {title}", file=sys.stderr)
-            except Exception as exc:
-                stats["failed"] += 1
-                print(f"[SOURCE-ERROR] {item_url}: {exc}", file=sys.stderr)
 
-    sys.stdout.write("\n".join(output) + "\n")
+    sys.stdout.write("\\n".join(output) + "\\n")
     print(f"[SUMMARY] {json.dumps(stats, sort_keys=True)}", file=sys.stderr)
     if stats["ok"] == 0:
         raise SystemExit("Tidak ada stream berhasil diekstrak; playlist dianggap gagal.")
@@ -248,5 +273,7 @@ def main() -> None:
         raise SystemExit("Semua sumber YouTube gagal diekstrak; playlist lama harus dipertahankan.")
 
 
+if __name__ == "__main__":
+    main()
 if __name__ == "__main__":
     main()
