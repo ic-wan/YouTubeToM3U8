@@ -85,5 +85,28 @@ class YouTubeGrabberTests(unittest.TestCase):
                 )])
 
 
+    @patch("YouTubeLinkGrabber.subprocess.run")
+    def test_extract_stream_falls_back_to_hls_format_url(self, run):
+        run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=0, stdout=json.dumps({
+                "id": "abcdefghijk",
+                "title": "Fallback live",
+                "formats": [
+                    {
+                        "url": "https://cdn.example.test/manifest.m3u8",
+                        "protocol": "m3u8_native",
+                        "acodec": "aac",
+                        "vcodec": "h264",
+                    }
+                ],
+            }), stderr=""
+        )
+        title, stream, vid = grabber.extract_stream(
+            "https://www.youtube.com/watch?v=abcdefghijk"
+        )
+        self.assertEqual(title, "Fallback live")
+        self.assertEqual(stream, "https://cdn.example.test/manifest.m3u8")
+        self.assertEqual(vid, "abcdefghijk")
+
 if __name__ == "__main__":
     unittest.main()
