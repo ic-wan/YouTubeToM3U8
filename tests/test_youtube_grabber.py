@@ -199,11 +199,12 @@ class YouTubeGrabberTests(unittest.TestCase):
             patch.object(grabber, "extract_stream", side_effect=fake_extract)
         ):
             with redirect_stdout(stdout), redirect_stderr(stderr):
-                with self.assertRaisesRegex(SystemExit, "Semua sumber YouTube gagal"):
-                    grabber.main()
+                grabber.main()
         self.assertIn("#EXTINF:", stdout.getvalue())
+        self.assertIn("https://cdn.example.test/live.m3u8", stdout.getvalue())
         self.assertIn('"youtube_sources": 1', stderr.getvalue())
         self.assertIn('"youtube_ok": 0', stderr.getvalue())
+        self.assertIn('"ok": 1', stderr.getvalue())
 
 
     def test_main_uses_bounded_workers_and_preserves_source_order(self):
