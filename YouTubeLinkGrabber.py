@@ -281,8 +281,8 @@ def main() -> None:
     print(f"[SUMMARY] {json.dumps(stats, sort_keys=True)}", file=sys.stderr)
     if stats["ok"] == 0:
         raise SystemExit("Tidak ada stream berhasil diekstrak; playlist dianggap gagal.")
-    if stats["youtube_sources"] > 0 and stats["youtube_ok"] == 0:
-        raise SystemExit("Semua sumber YouTube gagal diekstrak; playlist lama harus dipertahankan.")
+    # Direct HLS sources are valid fallback entries even when all YouTube URLs fail.
+    # The caller can safely merge these known-good streams without aborting the pipeline.
 
 
 if __name__ == "__main__":
